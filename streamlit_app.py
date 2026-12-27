@@ -1,82 +1,42 @@
-import io
-import base64
+from pathlib import Path
+
 import cv2
+import streamlit as st
 from PIL import Image
-from filters import *
+from streamlit.components.v2 import component
 
-# Generating a link to download a particular image file.
-def get_image_download_link(img, filename, text):
-    buffered = io.BytesIO()
-    img.save(buffered, format = 'JPEG')
-    img_str = base64.b64encode(buffered.getvalue()).decode()
-    href = f'<a href="data:file/txt;base64,{img_str}" download="{filename}">{text}</a>'
-    return href
+from editor import Editor
 
-# Set title.
-st.title('Online Photo Editor')
+st.set_page_config(page_title="Luma · Photo editor", layout="wide")
+st.html("""<style>
+    [data-testid="stHeader"] {display:none}
+    .stMainBlockContainer {padding:0;max-width:none}
+    [data-testid="stMainBlockContainer"] > div > div {gap:0}
+</style>""")
 
-# Upload image.
-uploaded_file = st.file_uploader('Choose an image file:', type=['png','jpg'])
+ui = Path(__file__).resolve().parent / "frontend"
+studio = component(
+    "luma",
+    html=(ui / "editor.html").read_text(encoding="utf-8"),
+    css=(ui / "style.css").read_text(encoding="utf-8"),
+    js=(ui / "editor.js").read_text(encoding="utf-8"),
+)
 
-if uploaded_file is not None:
-    # Convert the file to an opencv image.
-    raw_bytes = np.asarray(bytearray(uploaded_file.read()), dtype=np.uint8)
-    img = cv2.imdecode(raw_bytes, cv2.IMREAD_COLOR)
-    input_col, output_col = st.columns(2)
-    with input_col:
-        st.header('Original')
-        # Display uploaded image.
-        st.image(img, channels='BGR', use_column_width=True)
+state = st.session_state
+if "photo_editor" not in state:
+    state.photo_editor = Editor()
+    state.reply = state.photo_editor.view(opened=True)
 
-    st.header('Filter Examples:')
-    # Display a selection box for choosing the filter to apply.
-    option = st.selectbox('Select a filter:',
-                          ( 'None',
-                            'Black and White',
-                            'Sepia / Vintage',
-                            'Vignette Effect',
-                            'Pencil Sketch',
-                            'Adjust brightness',
-                            'Adjust Contrast'
-                         ))
 
-    # Flag for showing output image.
-    output_flag = 1
-    # Colorspace of output image.
-    color = 'BGR'
+def process():
+    request = state.studio.request
+    try:
+        reply = state.photo_editor.run(request)
+    except (ValueError, RuntimeError) as error:
+        reply = {"error": str(error)}
+    except (OSError, KeyError, TypeError, OverflowError, Image.DecompressionBombError, cv2.error):
+        reply = {"error": "Check your file and settings. Use a still JPEG, PNG or WebP."}
+    state.reply = {"id": request["id"], **reply}
 
-     # Generate filtered image based on the selected option.
-    if option == 'None':
-        # Don't show output image.
-        output_flag = 0
-    elif option == 'Black and White':
-        output = bw_filter(img)
-        color = 'GRAY'
-    elif option == 'Sepia / Vintage':
-        output = sepia(img)
-    elif option == 'Vignette Effect':
-        level = st.slider('level', 0, 5, 2)
-        output = vignette(img, level)
-    elif option == 'Pencil Sketch':
-        ksize = st.slider('Blur kernel size', 1, 11, 5, step=2)
-        output = pencil_sketch(img, ksize)
-        color = 'GRAY'
-    elif option == 'Adjust brightness':
-        intensity=st.slider('intensity',-100,100,0)
-        output=brightness(img,intensity)
-    elif option == 'Adjust Contrast':
-        percent=st.slider('Select percentage of contrast',1,200,100)
-        output=contrast(img,percent)
 
-    with output_col:
-        if output_flag == 1:
-            st.header('Output')
-            st.image(output, channels=color)
-            # fromarray convert cv2 image into PIL format for saving it using download link.
-            if color == 'BGR':
-                result = Image.fromarray(output[:,:,::-1])
-            else:
-                result = Image.fromarray(output)
-            # Display link.
-            st.markdown(get_image_download_link(result,'output.png','Download '+'Output'),
-                        unsafe_allow_html=True)
+studio(key="studio", data=state.reply, on_request_change=process)
